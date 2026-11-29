@@ -1,5 +1,6 @@
 ﻿using AmongUs.Data;
 using BepInEx.Unity.IL2CPP.Utils.Collections;
+using Hazel;
 using HydraMenu.assets;
 using HydraMenu.modules;
 using HydraMenu.network;
@@ -129,14 +130,38 @@ namespace HydraMenu.ui.sections
 				return;
 			}
 
-			if(Utilities.IsAnticheatPresent() && AmongUsClient.Instance.GameState != InnerNetClient.GameStates.Started)
+			bool hasAnticheat = Utilities.IsAnticheatPresent();
+			if(hasAnticheat && AmongUsClient.Instance.GameState != InnerNetClient.GameStates.Started)
 			{
 				Hydra.notifications.Send("Set Scanner", "The game must has started in order for this feature to work.");
 				return;
 			}
 
+			bool isDead = PlayerControl.LocalPlayer.Data.IsDead;
+			if(hasAnticheat && isDead)
+			{
+				Hydra.notifications.Send("Set Scanner", "You cannot start the medbay animation while dead.");
+			}
+
 			BatchedMessage batch = new BatchedMessage();
-			batch.QueueSetScanner(PlayerControl.LocalPlayer, scanning);
+
+			// The SetScanner RPC handler has a check to prevent the scanner animation from playing if the player is dead
+			// If we are in a host-authoritative lobby, then temporarily revive ourselves so we can play the animation
+			if(!hasAnticheat && isDead)
+			{
+				PlayerControl.LocalPlayer.Data.IsDead = false;
+				batch.QueueDataFlag(PlayerControl.LocalPlayer.Data);
+
+				batch.QueueSetScanner(PlayerControl.LocalPlayer, scanning);
+
+				PlayerControl.LocalPlayer.Data.IsDead = true;
+				batch.QueueDataFlag(PlayerControl.LocalPlayer.Data);
+			}
+			else
+			{
+				batch.QueueSetScanner(PlayerControl.LocalPlayer, scanning);
+			}
+
 			batch.FinishBatch();
 		}
 
@@ -160,7 +185,9 @@ namespace HydraMenu.ui.sections
 				return;
 			}
 
-			RPCEmitter.SendPlayAnimation((byte)task);
+			BatchedMessage batch = new BatchedMessage(SendOption.None);
+			batch.QueuePlayAnimation(PlayerControl.LocalPlayer, task);
+			batch.FinishBatch();
 		}
 	}
 }
